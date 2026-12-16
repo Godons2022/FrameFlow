@@ -172,7 +172,6 @@ class Window(QWidget):
         self.count = label("文件队列", "title")
         self.sort = button("排序  ▾", self.menu)
         self.reverse = button("反转", self.flip, "", "反转整个队列   Ctrl + R")
-        self.play = button("看图", self.watch, "", "按队列顺序看图   空格")
         self.view = button("网格", self.toggle)
         self.view.setCheckable(True)
         self.view.setToolTip("切换列表 / 网格，Ctrl + 滚轮缩放网格")
@@ -186,7 +185,6 @@ class Window(QWidget):
             None,
             self.sort,
             self.reverse,
-            self.play,
             self.view,
             self.up,
             self.down,
@@ -240,33 +238,6 @@ class Window(QWidget):
             None,
             button("恢复默认", self.reset, "flat"),
         )
-        self.timing = Switch("调整修改时间")
-        side.addWidget(self.timing)
-        self.mode = QButtonGroup(self)
-        self.time_options = QWidget()
-        opt = QVBoxLayout(self.time_options)
-        opt.setContentsMargins(0, 0, 0, 0)
-        opt.setSpacing(10)
-        choices = []
-        for i, text in enumerate(("第一张最新", "第一张最早")):
-            choice = button(text, None, "choice")
-            choice.setCheckable(True)
-            self.mode.addButton(choice, i)
-            choices.append(choice)
-        choices[0].setChecked(True)
-        row(opt, *choices)
-        self.interval = spin(1, 1, 86400)
-        self.interval.setSuffix(" 秒")
-        self.interval.setFixedWidth(126)
-        row(opt, label("时间间隔"), None, self.interval)
-        self.timeline = label("")
-        opt.addWidget(self.timeline)
-        side.addWidget(self.time_options)
-        line = QWidget()
-        line.setFixedHeight(1)
-        line.setStyleSheet("background:#354047")
-        side.addSpacing(4)
-        side.addWidget(line)
         self.naming = Switch("按顺序重命名")
         side.addWidget(self.naming)
         self.name_options = QWidget()
@@ -295,6 +266,33 @@ class Window(QWidget):
             "color:#79edbe;font:bold 14px 'Microsoft YaHei UI';padding:6px 0"
         )
         row(form, label("首项示例"), self.sample, None)
+        line = QWidget()
+        line.setFixedHeight(1)
+        line.setStyleSheet("background:#354047")
+        side.addSpacing(4)
+        side.addWidget(line)
+        self.timing = Switch("调整修改时间")
+        side.addWidget(self.timing)
+        self.mode = QButtonGroup(self)
+        self.time_options = QWidget()
+        opt = QVBoxLayout(self.time_options)
+        opt.setContentsMargins(0, 0, 0, 0)
+        opt.setSpacing(10)
+        choices = []
+        for i, text in enumerate(("降序 · 新到旧", "升序 · 旧到新")):
+            choice = button(text, None, "choice")
+            choice.setCheckable(True)
+            self.mode.addButton(choice, i)
+            choices.append(choice)
+        choices[0].setChecked(True)
+        row(opt, *choices)
+        self.interval = spin(1, 1, 86400)
+        self.interval.setSuffix(" 秒")
+        self.interval.setFixedWidth(126)
+        row(opt, label("时间间隔"), None, self.interval)
+        self.timeline = label("")
+        opt.addWidget(self.timeline)
+        side.addWidget(self.time_options)
         side.addStretch()
         self.status = label("")
         self.status.setWordWrap(True)
@@ -505,8 +503,8 @@ class Window(QWidget):
         menu = QMenu(self)
         for text in [
             "文件名 · 自然排序",
-            "修改时间 · 最新在前",
-            "修改时间 · 最早在前",
+            "修改时间 · 降序",
+            "修改时间 · 升序",
         ]:
             menu.addAction(text)
         a = menu.exec(self.sort.mapToGlobal(self.sort.rect().bottomLeft()))
@@ -544,7 +542,7 @@ class Window(QWidget):
         timing = self.timing.isChecked()
         self.time_options.setVisible(timing)
         self.name_options.setVisible(naming)
-        for obj in (self.clear, self.view, self.play):
+        for obj in (self.clear, self.view):
             obj.setEnabled(n > 0)
         for obj in (self.sort, self.reverse):
             obj.setEnabled(n > 1)
@@ -595,12 +593,8 @@ class Window(QWidget):
                     else "%m/%d %H:%M"
                 )
 
-            self.timeline.setText(
-                f"首张 {stamp(changes[0])}   →   末张 {stamp(changes[-1])}"
-            )
+            self.timeline.setText(f"{stamp(changes[0])}    →    {stamp(changes[-1])}")
         self.timeline.setVisible(n > 1 and timing and not error)
-        self.queue.rename = naming and not error and not applied
-        self.queue.retime = timing and not error and not applied
         self.queue.changes = changes
         q = self.queue
         q.blockSignals(True)
@@ -667,7 +661,7 @@ class Window(QWidget):
                 + ("重命名" if self.naming.isChecked() else "保留原名")
                 + "，"
                 + (
-                    f"修改时间每张相隔 {self.interval.value()} 秒，{self.mode.checkedButton().text()}"
+                    f"修改时间间隔 {self.interval.value()} 秒，{self.mode.checkedButton().text()}"
                     if self.timing.isChecked()
                     else "保留修改时间"
                 )

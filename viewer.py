@@ -27,40 +27,80 @@ def control(text, slot, tip=""):
 
 
 class Canvas(QWidget):
-    scroll = Signal(int, int, bool)
+    scroll = Signal(int, int, bool, bool)
     activated = Signal(int)
     maximize = Signal()
+    transformed = Signal(int)
 
     def __init__(self, side):
         super().__init__()
         self.side = side
+        self.fill = False
         self.image = None
         self.message = ""
         self.setMinimumSize(80, 80)
         self.zoom = 1.0
-        self.offset = QPointF()
+        self.focus = QPointF(0.5, 0.5)
         self.anchor = None
         self.delta = 0
         self.setMouseTracking(True)
 
     def fit(self):
         self.zoom = 1.0
-        self.offset = QPointF()
-        self.setCursor(Qt.ArrowCursor)
+        self.focus = QPointF(0.5, 0.5)
+        self.setCursor(Qt.OpenHandCursor if self.fill else Qt.ArrowCursor)
+        self.update()
+
+    def extent(self):
+        if self.image is None or self.image.isNull():
+            return self.size()
+        mode = Qt.KeepAspectRatioByExpanding if self.fill else Qt.KeepAspectRatio
+        return self.image.size().scaled(self.size(), mode) * self.zoom
+
+    def bounded_focus(self, point):
+        size = self.extent()
+
+        def limit(value, pane, length):
+            margin = min(0.5, pane / (2 * max(1, length)))
+            return max(margin, min(1 - margin, value))
+
+        return QPointF(
+            limit(point.x(), self.width(), size.width()),
+            limit(point.y(), self.height(), size.height()),
+        )
+
+    def translate_view(self, delta):
+        # Store the image coordinate under the panel center, independent of pixels.
+        size = self.extent()
+        focus = self.bounded_focus(self.focus)
+        self.focus = self.bounded_focus(
+            focus
+            - QPointF(
+                delta.x() / max(1, size.width()), delta.y() / max(1, size.height())
+            )
+        )
+        self.update()
+        self.transformed.emit(self.side)
+
+    def copy_view(self, source):
+        self.focus = QPointF(source.focus)
+        self.zoom = source.zoom
+        self.setCursor(
+            Qt.OpenHandCursor if self.zoom > 1 or self.fill else Qt.ArrowCursor
+        )
         self.update()
 
     def magnify(self, factor, point=None):
+        self.focus = self.bounded_focus(self.focus)
         old = self.zoom
-        self.zoom = min(12.0, max(1.0, old * factor))
-        if self.zoom == 1.0:
-            self.fit()
-            return
+        self.zoom = min(16.0, max(1.0, old * factor))
         relative = (
-            point - QPointF(self.rect().center()) if point is not None else QPointF()
+            point - QRectF(self.rect()).center() if point is not None else QPointF()
         )
-        self.offset = relative + (self.offset - relative) * self.zoom / old
-        self.setCursor(Qt.OpenHandCursor)
-        self.update()
+        self.setCursor(
+            Qt.OpenHandCursor if self.zoom > 1 or self.fill else Qt.ArrowCursor
+        )
+        self.translate_view(relative * (1 - self.zoom / old))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -70,14 +110,15 @@ class Canvas(QWidget):
             p.drawText(self.rect(), Qt.AlignCenter, self.message)
         else:
             p.setRenderHint(QPainter.SmoothPixmapTransform)
-            size = self.image.size().scaled(self.size(), Qt.KeepAspectRatio) * self.zoom
-            x = max(0, (size.width() - self.width()) / 2)
-            y = max(0, (size.height() - self.height()) / 2)
-            self.offset = QPointF(
-                max(-x, min(x, self.offset.x())), max(-y, min(y, self.offset.y()))
+            size = self.extent()
+            center = QRectF(self.rect()).center()
+            focus = self.bounded_focus(self.focus)
+            dest = QRectF(
+                center.x() - focus.x() * size.width(),
+                center.y() - focus.y() * size.height(),
+                size.width(),
+                size.height(),
             )
-            dest = QRectF(0, 0, size.width(), size.height())
-            dest.moveCenter(QPointF(self.rect().center()) + self.offset)
             p.drawPixmap(dest, self.image, QRectF(self.image.rect()))
         p.end()
 
@@ -88,26 +129,32 @@ class Canvas(QWidget):
             return
         self.delta -= steps * 120
         if e.modifiers() & Qt.ControlModifier:
-            self.magnify(1.25**steps, e.position())
+            if self.image is not None and not self.image.isNull():
+                self.magnify(1.25**steps, e.position())
         else:
-            self.scroll.emit(self.side, -steps, bool(e.modifiers() & Qt.ShiftModifier))
+            self.scroll.emit(
+                self.side,
+                -steps,
+                bool(e.modifiers() & Qt.ShiftModifier),
+                bool(e.modifiers() & Qt.AltModifier),
+            )
         e.accept()
 
     def mousePressEvent(self, e):
         self.activated.emit(self.side)
-        if self.zoom > 1 and e.button() == Qt.LeftButton:
+        if (self.zoom > 1 or self.fill) and e.button() == Qt.LeftButton:
             self.anchor = e.position()
             self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, e):
         if self.anchor is not None:
-            self.offset += e.position() - self.anchor
+            self.translate_view(e.position() - self.anchor)
             self.anchor = e.position()
             self.update()
 
     def mouseReleaseEvent(self, e):
         self.anchor = None
-        if self.zoom > 1:
+        if self.zoom > 1 or self.fill:
             self.setCursor(Qt.OpenHandCursor)
 
     def mouseDoubleClickEvent(self, e):
@@ -129,7 +176,7 @@ class Viewer(QDialog):
         self.setMinimumSize(860, 500)
         self.setStyleSheet("""
         QDialog {background:#161a1e}
-        QPushButton {padding:6px 12px;background:#22292e;border:1px solid #343e45}
+        QPushButton {padding:6px 9px;background:#22292e;border:1px solid #343e45}
         QPushButton:checked {color:#85f3c6;background:#203d35;border-color:#4c8977}
         QPushButton:hover {background:#33423f;color:white}
         QPushButton:disabled {color:#59666e}
@@ -157,7 +204,7 @@ class Viewer(QDialog):
         self.toolbar = QWidget()
         bar = QHBoxLayout(self.toolbar)
         bar.setContentsMargins(16, 12, 16, 12)
-        bar.setSpacing(6)
+        bar.setSpacing(5)
         self.group = QButtonGroup(self)
         for i, (name, tip) in enumerate(
             [
@@ -173,11 +220,31 @@ class Viewer(QDialog):
             self.group.addButton(b, i)
             bar.addWidget(b)
         self.group.button(0).setChecked(True)
-        self.variant = control("换 B 款", self.swap_variant, "1 | 3   ⇄   2 | 4")
-        bar.addWidget(self.variant)
+        bar.addSpacing(9)
+        self.parity = QButtonGroup(self)
+        for i, (text, tip) in enumerate(
+            [("奇数位", "1、3 → 5、7"), ("偶数位", "2、4 → 6、8")]
+        ):
+            b = control(text, lambda i=i: self.select_parity(i), tip)
+            b.setCheckable(True)
+            self.parity.addButton(b, i)
+            bar.addWidget(b)
         bar.addStretch()
+        self.link = control("联动缩放", self.toggle_link, "同步两侧缩放与平移   L")
+        self.link.setCheckable(True)
+        self.link.setChecked(parent.prefs.value("linked_zoom", True, type=bool))
+        bar.addWidget(self.link)
+        bar.addSpacing(6)
         bar.addWidget(control("−", lambda: self.zoom(0.8), "缩小   Ctrl + 滚轮"))
-        bar.addWidget(control("适应", self.fit, "恢复两侧比例   0"))
+        self.sizing = QButtonGroup(self)
+        for i, (text, tip) in enumerate(
+            [("适应", "显示完整图片   0"), ("铺满", "等比铺满窗格，可拖动查看边缘   F")]
+        ):
+            b = control(text, lambda i=i: self.set_sizing(bool(i)), tip)
+            b.setCheckable(True)
+            self.sizing.addButton(b, i)
+            bar.addWidget(b)
+        self.sizing.button(0).setChecked(True)
         bar.addWidget(control("＋", lambda: self.zoom(1.25), "放大   Ctrl + 滚轮"))
         self.expand = control("全屏", self.fullscreen, "F11")
         bar.addWidget(self.expand)
@@ -192,6 +259,7 @@ class Viewer(QDialog):
             stack.setContentsMargins(0, 0, 0, 0)
             stack.setSpacing(0)
             image = Canvas(i)
+            image.transformed.connect(self.sync_view)
             image.scroll.connect(self.navigate)
             image.activated.connect(self.activate)
             image.maximize.connect(self.maximize)
@@ -223,8 +291,13 @@ class Viewer(QDialog):
             self.badges.append(badge)
         for key, fn in [
             ("F11", self.fullscreen),
+            ("L", lambda: self.link.click() if self.mode else None),
+            ("+", lambda: self.zoom(1.25)),
+            ("-", lambda: self.zoom(0.8)),
             ("0", self.fit),
-            ("Space", self.accept),
+            ("F", lambda: self.set_sizing(not self.images[0].fill)),
+            ("Space", lambda: self.navigate(self.active, 1)),
+            ("Shift+Space", lambda: self.navigate(self.active, -1)),
             ("Left", lambda: self.navigate(self.active, -1)),
             ("Right", lambda: self.navigate(self.active, 1)),
             ("Up", lambda: self.navigate(self.active, -1)),
@@ -249,11 +322,15 @@ class Viewer(QDialog):
     def set_mode(self, mode):
         if mode == self.mode:
             return
-        focus = self.index if mode == 0 or self.mode == 3 else self.positions[0]
+        focus = (
+            self.index
+            if mode == 0 or self.mode == 3 or self.positions[0] >= self.total
+            else self.positions[0]
+        )
         previous = self.mode
         self.mode = mode
         self.group.button(mode).setChecked(True)
-        if mode == 3 and previous in (1, 2) and self.positions[1] < self.total:
+        if mode == 3 and previous in (1, 2) and max(self.positions) < self.total:
             self.render()
             return
         if mode == 1:
@@ -266,17 +343,22 @@ class Viewer(QDialog):
             origin = focus
         self.positions = [origin, origin + (2 if mode == 2 else 1)]
         self.active = int(focus == self.positions[1])
-        self.fit()
+        self.set_sizing(self.images[0].fill)
         self.render()
 
-    def swap_variant(self):
-        base = self.positions[0]
-        delta = -1 if base % 2 else 1
-        if base + delta < self.total:
-            self.positions = [base + delta, base + delta + 2]
-            self.render()
+    def select_parity(self, parity):
+        base = min(self.positions) // 4 * 4 + parity
+        if base >= self.total:
+            base -= 4
+        self.positions = [base, base + 2]
+        self.render()
 
-    def navigate(self, side, d, independent=False):
+    def navigate(self, side, d, independent=False, temporary=False):
+        if temporary and self.mode:
+            self.positions[side] = max(0, min(self.total - 1, self.positions[side] + d))
+            self.active = side
+            self.render()
+            return
         if self.mode == 3 or (independent and self.mode):
             if self.mode != 3:
                 self.mode = 3
@@ -286,12 +368,13 @@ class Viewer(QDialog):
             self.active = side
         else:
             stride = (1, 2, 4)[self.mode]
-            base = self.positions[0]
+            # A temporary single-side adjustment must survive the next paired step.
+            base = min(self.positions) if self.mode else self.positions[0]
             phase = base % stride
             limit = phase + ((self.total - 1 - phase) // stride) * stride
             left = max(phase, min(limit, base + d * stride))
-            self.positions = [left, left + (2 if self.mode == 2 else 1)]
-            self.active = side if self.positions[side] < self.total else 0
+            self.positions = [j + left - base for j in self.positions]
+            self.active = side if self.positions[side] < self.total else 1 - side
         self.render()
 
     def maximize(self):
@@ -329,22 +412,52 @@ class Viewer(QDialog):
             super().reject()
 
     def fit(self):
+        self.set_sizing(False)
+
+    def set_sizing(self, fill):
+        self.sizing.button(int(fill)).setChecked(True)
         for image in self.images:
+            image.fill = fill
             image.fit()
+        self.update_zoom_labels()
+
+    def update_zoom_labels(self):
+        for i, image in enumerate(self.images):
+            j = self.positions[i]
+            if j >= self.total:
+                continue
+            text = f"{j + 1} / {self.total}"
+            if image.zoom > 1:
+                text += f"    ×{image.zoom:.2f}".rstrip("0").rstrip(".")
+            self.badges[i].setText(text)
+
+    def toggle_link(self):
+        self.parent().prefs.setValue("linked_zoom", self.link.isChecked())
+        if self.link.isChecked():
+            self.sync_view(self.active)
+
+    def sync_view(self, side):
+        if self.positions[side] >= self.total:
+            return
+        self.activate(side)
+        if self.mode and self.link.isChecked():
+            self.images[1 - side].copy_view(self.images[side])
+        self.update_zoom_labels()
 
     def zoom(self, factor):
-        for image in self.images:
-            image.magnify(factor)
+        self.images[self.active].magnify(factor)
 
     def render(self):
         self.panels[1].setVisible(self.mode != 0)
-        self.variant.setVisible(self.mode == 2)
-        self.variant.setText("换 A 款" if self.positions[0] % 2 else "换 B 款")
-        self.variant.setEnabled(
-            bool(self.positions[0] % 2 or self.positions[0] + 1 < self.total)
-        )
+        self.link.setVisible(self.mode != 0)
+        for button in self.parity.buttons():
+            button.setVisible(self.mode == 2)
+        self.parity.setExclusive(False)
+        for i in range(2):
+            self.parity.button(i).setChecked(all(j % 2 == i for j in self.positions))
+        self.parity.setExclusive(True)
         if self.positions[self.active] >= self.total:
-            self.active = 0
+            self.active = 1 - self.active
         self.activate(self.active)
         current = self.positions[: 2 if self.mode else 1]
         stride = (1, 2, 4, 1)[self.mode]
@@ -369,6 +482,7 @@ class Viewer(QDialog):
             self.captions[i].setText(file.path.name)
             self.captions[i].setToolTip(str(file.path))
             self.display(i, file)
+        self.update_zoom_labels()
         for j in near:
             f = self.changes[j].source
             if f in self.pending or f in self.cache:
