@@ -171,14 +171,18 @@ class Viewer(QDialog):
             | Qt.WindowTitleHint
             | Qt.WindowSystemMenuHint,
         )
-        self.setWindowTitle("FileOrder   ·   看图")
+        self.setWindowTitle("FrameFlow   ·   排图看图")
         self.resize(parent.size())
-        self.setMinimumSize(860, 500)
+        self.setMinimumSize(970, 500)
         self.setStyleSheet("""
         QDialog {background:#161a1e}
         QPushButton {padding:6px 9px;background:#22292e;border:1px solid #343e45}
         QPushButton:checked {color:#85f3c6;background:#203d35;border-color:#4c8977}
         QPushButton:hover {background:#33423f;color:white}
+        QPushButton#page {min-height:34px;max-height:34px;font-size:15px;font-weight:bold;background:#263037;border:1px solid #3b484e;border-radius:9px}
+        QPushButton#page:hover {background:#314942;border-color:#74dcb1;color:#adffdf}
+        QPushButton#page:pressed {background:#21443b}
+        QPushButton#page:disabled {background:#1b2125;color:#718089;border-color:#283037}
         QPushButton:disabled {color:#59666e}
         QLabel {font-size:13px;color:#cbd5da}
         """)
@@ -191,6 +195,7 @@ class Viewer(QDialog):
         self.pending = set()
         self.cache = {}
         self.wanted = set()
+        self.page_buttons = []
         self.footers = []
         self.panels = []
         self.images = []
@@ -210,7 +215,7 @@ class Viewer(QDialog):
             [
                 ("单图", "一张一张翻看"),
                 ("两张一组", "1 | 2   →   3 | 4"),
-                ("隔张一组", "1 | 3   →   5 | 7"),
+                ("隔张一组", "按奇数位或偶数位对比"),
                 ("独立翻页", "滚轮只翻动指针下的图片"),
             ]
         ):
@@ -223,12 +228,24 @@ class Viewer(QDialog):
         bar.addSpacing(9)
         self.parity = QButtonGroup(self)
         for i, (text, tip) in enumerate(
-            [("奇数位", "1、3 → 5、7"), ("偶数位", "2、4 → 6、8")]
+            [("奇数位", "1、3、5、7 …"), ("偶数位", "2、4、6、8 …")]
         ):
             b = control(text, lambda i=i: self.select_parity(i), tip)
             b.setCheckable(True)
             self.parity.addButton(b, i)
             bar.addWidget(b)
+        bar.addSpacing(7)
+        self.paging = QButtonGroup(self)
+        for i, (name, tip) in enumerate(
+            [("分组", "1、3 → 5、7"), ("连续", "1、3 → 3、5 → 5、7")]
+        ):
+            b = control(name, lambda i=i: self.change_paging(i), tip)
+            b.setCheckable(True)
+            self.paging.addButton(b, i)
+            bar.addWidget(b)
+        self.paging.button(
+            int(parent.prefs.value("continuous", False, type=bool))
+        ).setChecked(True)
         bar.addStretch()
         self.link = control("联动缩放", self.toggle_link, "同步两侧缩放与平移   L")
         self.link.setCheckable(True)
@@ -267,7 +284,8 @@ class Viewer(QDialog):
             foot = QWidget()
             self.footers.append(foot)
             footer = QHBoxLayout(foot)
-            footer.setContentsMargins(15, 10, 15, 10)
+            footer.setContentsMargins(12, 9, 12, 9)
+            footer.setSpacing(8)
             badge = QLabel()
             caption = QLabel()
             caption.setTextFormat(Qt.PlainText)
@@ -275,14 +293,19 @@ class Viewer(QDialog):
             footer.addWidget(badge)
             footer.addSpacing(6)
             footer.addWidget(caption, 1)
-            for arrow, d in [("‹", -1), ("›", 1)]:
-                footer.addWidget(
-                    control(
-                        arrow,
-                        lambda i=i, d=d: self.navigate(i, d),
-                        "上一页" if d < 0 else "下一页",
-                    )
+            for title, d in [("←  上一页", -1), ("下一页  →", 1)]:
+                button = control(
+                    title,
+                    lambda i=i, d=d: self.navigate(i, d),
+                    "Shift + 空格" if d < 0 else "空格",
                 )
+                button.setObjectName("page")
+                button.setFixedHeight(48)
+                button.setMinimumWidth(112)
+                button.setMaximumWidth(196)
+                button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+                footer.addWidget(button, 1)
+                self.page_buttons.append((i, d, button))
             stack.addWidget(foot)
             panes.addWidget(panel, 1)
             self.panels.append(panel)
@@ -336,7 +359,9 @@ class Viewer(QDialog):
         if mode == 1:
             origin = focus - focus % 2
         elif mode == 2:
-            origin = focus - focus % 4 + focus % 2
+            origin = focus - focus % self.stride + focus % 2
+            if self.continuous and origin + 2 >= self.total and origin >= 2:
+                origin -= 2
         elif mode == 3:
             origin = min(focus, self.total - 2)
         else:
@@ -346,12 +371,35 @@ class Viewer(QDialog):
         self.set_sizing(self.images[0].fill)
         self.render()
 
+    @property
+    def continuous(self):
+        return self.mode == 2 and self.paging.checkedId() == 1
+
+    @property
+    def stride(self):
+        return 2 if self.continuous else (1, 2, 4, 1)[self.mode]
+
+    def change_paging(self, index):
+        self.parent().prefs.setValue("continuous", bool(index))
+        self.select_parity(min(self.positions) % 2)
+
     def select_parity(self, parity):
-        base = min(self.positions) // 4 * 4 + parity
-        if base >= self.total:
-            base -= 4
+        base = min(self.positions) // self.stride * self.stride + parity
+        if base >= self.total or (
+            self.continuous and base + 2 >= self.total and base >= 2
+        ):
+            base -= self.stride
         self.positions = [base, base + 2]
         self.render()
+
+    def page_delta(self, d):
+        # In continuous mode the last visible pair is the end, not a half-empty page.
+        base = min(self.positions) if self.mode else self.positions[0]
+        end = self.total - 1
+        if self.continuous:
+            end -= max(self.positions) - base
+        steps = max(-(base // self.stride), min(max(0, (end - base) // self.stride), d))
+        return steps * self.stride
 
     def navigate(self, side, d, independent=False, temporary=False):
         if temporary and self.mode:
@@ -367,13 +415,8 @@ class Viewer(QDialog):
             self.positions[side] = max(0, min(self.total - 1, self.positions[side] + d))
             self.active = side
         else:
-            stride = (1, 2, 4)[self.mode]
-            # A temporary single-side adjustment must survive the next paired step.
-            base = min(self.positions) if self.mode else self.positions[0]
-            phase = base % stride
-            limit = phase + ((self.total - 1 - phase) // stride) * stride
-            left = max(phase, min(limit, base + d * stride))
-            self.positions = [j + left - base for j in self.positions]
+            delta = self.page_delta(d)
+            self.positions = [j + delta for j in self.positions]
             self.active = side if self.positions[side] < self.total else 1 - side
         self.render()
 
@@ -450,7 +493,14 @@ class Viewer(QDialog):
     def render(self):
         self.panels[1].setVisible(self.mode != 0)
         self.link.setVisible(self.mode != 0)
-        for button in self.parity.buttons():
+        for side, d, button in self.page_buttons:
+            can_move = (
+                0 <= self.positions[side] + d < self.total
+                if self.mode == 3
+                else bool(self.page_delta(d))
+            )
+            button.setEnabled(can_move)
+        for button in self.parity.buttons() + self.paging.buttons():
             button.setVisible(self.mode == 2)
         self.parity.setExclusive(False)
         for i in range(2):
@@ -460,7 +510,7 @@ class Viewer(QDialog):
             self.active = 1 - self.active
         self.activate(self.active)
         current = self.positions[: 2 if self.mode else 1]
-        stride = (1, 2, 4, 1)[self.mode]
+        stride = self.stride
         near = [
             j + k
             for k in (0, stride, -stride)

@@ -1,4 +1,4 @@
-FileOrder uses unmodified, dynamically loaded PySide6 Essentials, Shiboken6
+FrameFlow uses unmodified, dynamically loaded PySide6 Essentials, Shiboken6
 and Qt 6.12.1 libraries (The Qt Company Ltd. and contributors), under
 LGPLv3. See the accompanying license texts. You can replace these shared
 libraries in _internal with compatible builds. Reverse engineering for

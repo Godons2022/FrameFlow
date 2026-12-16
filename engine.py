@@ -99,7 +99,7 @@ def apply(changes):
     try:
         for i, c in enumerate(changes):
             if c.source.path.name != c.target.name:
-                relocate(i, c.target.with_name(f".fileorder-{uuid4().hex}.tmp"))
+                relocate(i, c.target.with_name(f".frameflow-{uuid4().hex}.tmp"))
         for i, c in enumerate(changes):
             if positions[i] != c.target:
                 relocate(i, c.target)

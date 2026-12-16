@@ -128,9 +128,9 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("window")
-        self.setWindowTitle("FileOrder   ·   文件排序")
+        self.setWindowTitle("FrameFlow   ·   排图看图")
         self.setWindowIcon(
-            QIcon(str(Path(__file__).parent / "assets" / "fileorder.svg"))
+            QIcon(str(Path(__file__).parent / "assets" / "frameflow.svg"))
         )
         self.resize(1120, 720)
         self.setMinimumSize(1000, 640)
@@ -139,7 +139,13 @@ class Window(QWidget):
         self.orders = []
         self.history = []
         self.busy = False
-        self.prefs = QSettings("Godons", "FileOrder")
+        self.prefs = QSettings("Godons", "FrameFlow")
+        if not self.prefs.contains("migrated"):
+            old = QSettings("Godons", "FileOrder")
+            for key in ("grid", "linked_zoom"):
+                if old.contains(key):
+                    self.prefs.setValue(key, old.value(key))
+            self.prefs.setValue("migrated", True)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -163,7 +169,7 @@ class Window(QWidget):
         row(
             left,
             logo,
-            label("FileOrder", "brand"),
+            label("FrameFlow", "brand"),
             None,
             self.undo,
             self.folder,

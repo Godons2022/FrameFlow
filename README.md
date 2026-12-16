@@ -1,16 +1,16 @@
-# FileOrder · 文件排序
+# FrameFlow · 排图看图
 
-Drag files into order, preview their new names and give each file a distinct modification time. A portable Windows utility with a Chinese interface.
+Arrange photos, compare pairs with linked zoom and save the sequence through filenames and modification times. A portable Windows utility with a Chinese interface.
 
-**[下载 Windows x64 便携版](https://github.com/Godons2022/FileOrder/releases/latest/download/FileOrder-Windows-x64.zip)** · [版本说明](https://github.com/Godons2022/FileOrder/releases)
+**[下载 FrameFlow · Windows x64 便携版](https://github.com/Godons2022/FrameFlow/releases/latest/download/FrameFlow-Windows-x64.zip)** · [版本说明](https://github.com/Godons2022/FrameFlow/releases)
 
-为电脑上用滚轮连续看图而设计。先排好图片，按空格试看，再把顺序写进文件的修改时间和文件名。FileOrder 可以同时更新文件名和修改时间，也可以只改其中一项。所有操作都在本地完成。
+为电脑上用滚轮连续看图而设计。先排好图片，按空格试看，再把顺序写进文件的修改时间和文件名。FrameFlow 可以同时更新文件名和修改时间，也可以只改其中一项。所有操作都在本地完成。
 
 ![网格预览](grid.png)
 
 ## 第一次使用
 
-1. 完整解压 ZIP，保留旁边的 `_internal` 文件夹，双击 FileOrder.exe。无需安装 Python。
+1. 完整解压 ZIP，保留旁边的 `_internal` 文件夹，双击 FrameFlow.exe。无需安装 Python。
 2. 拖入文件或文件夹。文件夹只导入第一层，跳过隐藏项、系统项和点开头的文件。重复路径自动去重。
 3. 拖动调整顺序，或按文件名自然排序、按修改时间排序。点击「反转」可颠倒整个队列。双击 JPG、PNG 等图片可直接打开看图窗口。
 4. 调整前后缀、起始编号、最少位数和时间间隔。右下角操作会应用到**整个队列**，选中项只用于移动和移出。
@@ -41,7 +41,8 @@ Drag files into order, preview their new names and give each file a distinct mod
 | --- | --- |
 | 单图 | 1 → 2 → 3 |
 | 两张一组 | 1、2 → 3、4 → 5、6 |
-| 隔张一组 | 奇数位 1、3 → 5、7 或偶数位 2、4 → 6、8 |
+| 隔张一组 | 分组翻页。奇数位 1、3 → 5、7，偶数位 2、4 → 6、8 |
+| 隔张一组 · 连续 | 奇数位 1、3 → 3、5 → 5、7，偶数位 2、4 → 4、6 → 6、8 |
 | 独立翻页 | 只翻动鼠标所在的一侧 |
 
 分组按当前队列位置计算。按 F 切换「适应」和「铺满」。适应显示完整图片，铺满按各窗格尺寸等比放大，可拖动查看被裁掉的部分。Ctrl + 滚轮以指针为中心放大，按住左键拖动查看细节。双图模式默认开启「联动缩放」，两侧同步倍率与相对位置。按 L 解除或恢复联动。关闭时，工具栏加减键只调整当前侧，重新开启会跟随当前侧。0 恢复适应。双击大图切换最大化，F11 全屏，Esc 退出全屏或返回队列。为控制预加载内存，查看器解码长边上限为 3200 像素，原文件保持不变。
@@ -80,8 +81,7 @@ ruff check .
 
 - engine.py 生成计划、执行两阶段重命名、回滚和撤销
 - preview.py 绘制队列、异步加载缩略图并处理拖放
+- viewer.py 处理单图、双图、连续翻页和联动缩放
 - main.py 管理界面、规则和后台写入
 
-源自 Pixorder。FileOrder 项目代码采用 [MIT](LICENSE) 许可。Qt、PySide6 等组件参见 [第三方声明](licenses/NOTICE.txt)。
-
-
+源自 Pixorder 和 FileOrder。FrameFlow 项目代码采用 [MIT](LICENSE) 许可。Qt、PySide6 等组件参见 [第三方声明](licenses/NOTICE.txt)。

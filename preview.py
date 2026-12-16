@@ -39,7 +39,7 @@ def mark(size):
     pix = QPixmap(size, size)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
-    QSvgRenderer(str(Path(__file__).parent / "assets" / "fileorder.svg")).render(
+    QSvgRenderer(str(Path(__file__).parent / "assets" / "frameflow.svg")).render(
         painter
     )
     painter.end()
