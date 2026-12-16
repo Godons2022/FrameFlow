@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+<defs>
+ <linearGradient id="paper" x2="0.6" y2="1"><stop stop-color="#edfff7"/><stop offset=".48" stop-color="#91ffd2"/><stop offset="1" stop-color="#40ddb3"/></linearGradient>
+ <linearGradient id="back" x2=".8" y2="1"><stop stop-color="#35a6c8"/><stop offset="1" stop-color="#2151a3"/></linearGradient>
+ <linearGradient id="dial" x2=".8" y2="1"><stop stop-color="#224753"/><stop offset="1" stop-color="#0d202e"/></linearGradient>
+</defs>
+<rect x="11" y="30" width="70" height="87" rx="13" fill="url(#back)" transform="rotate(-10 46 73)"/>
+<rect x="22" y="18" width="73" height="91" rx="12" fill="#20bfa9" transform="rotate(-4 58 63)"/>
+<path fill="url(#paper)" d="M34 20Q34 7 47 7H82L110 35V90Q110 102 98 102H47Q34 102 34 89Z"/>
+<path fill="#29bba2" d="M82 7V26Q82 35 91 35H110Z"/>
+<path d="M47 35H67M47 47H61" stroke="#15575e" stroke-width="6" stroke-linecap="round"/>
+<circle cx="87" cy="83" r="38" fill="url(#dial)"/>
+<path fill="none" stroke="#91ffda" stroke-width="6.5" stroke-linecap="round" d="M62 72A27 27 0 1 1 63 96"/>
+<path d="M55 58L60 80L77 66Z" fill="#91ffda"/>
+<path d="M87 66V83L99 90" stroke="#fff" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

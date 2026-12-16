@@ -3,7 +3,15 @@ import re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import (
+    QItemSelectionModel,
+    QSettings,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QColor, QIcon, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -102,12 +110,15 @@ def spin(value, low, high):
 class Writer(QThread):
     result = Signal(object, str)
 
-    def __init__(self, changes):
+    def __init__(self, changes, pools):
         super().__init__()
+        self.pools = pools
         self.changes = changes
 
     def run(self):
         try:
+            for pool in self.pools:
+                pool.waitForDone()
             self.result.emit(apply(self.changes), "")
         except (OSError, ValueError, OverflowError) as e:
             self.result.emit(None, str(e))
@@ -118,9 +129,11 @@ class Window(QWidget):
         super().__init__()
         self.setObjectName("window")
         self.setWindowTitle("FileOrder   ·   文件排序")
-        self.setWindowIcon(QIcon(mark(128)))
+        self.setWindowIcon(
+            QIcon(str(Path(__file__).parent / "assets" / "fileorder.svg"))
+        )
         self.resize(1120, 720)
-        self.setMinimumSize(1000, 660)
+        self.setMinimumSize(1000, 640)
         self.setAcceptDrops(True)
         self.files = []
         self.orders = []
@@ -135,7 +148,9 @@ class Window(QWidget):
         left.setContentsMargins(24, 21, 24, 16)
         left.setSpacing(16)
         logo = QLabel()
-        logo.setPixmap(mark(36))
+        logo.setPixmap(
+            mark(80).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
         self.undo = button(
             "↶  撤销上批",
             lambda: self.submit(True),
@@ -157,7 +172,7 @@ class Window(QWidget):
         self.count = label("文件队列", "title")
         self.sort = button("排序  ▾", self.menu)
         self.reverse = button("反转", self.flip, "", "反转整个队列   Ctrl + R")
-        self.play = button("试看", self.watch, "", "按队列顺序看图   空格")
+        self.play = button("看图", self.watch, "", "按队列顺序看图   空格")
         self.view = button("网格", self.toggle)
         self.view.setCheckable(True)
         self.view.setToolTip("切换列表 / 网格，Ctrl + 滚轮缩放网格")
@@ -190,22 +205,24 @@ class Window(QWidget):
         for obj in [
             art,
             label("将文件或文件夹拖到这里", "title"),
-            label("拖动调整顺序，预览新文件名和修改时间"),
         ]:
             box.addWidget(obj, 0, Qt.AlignCenter)
         box.addSpacing(8)
-        box.addWidget(
-            button("  选择文件    Ctrl + O  ", self.pick, "add"), 0, Qt.AlignCenter
-        )
+        box.addWidget(button("  选择文件  ", self.pick, "add"), 0, Qt.AlignCenter)
         box.addStretch()
         self.stack.addWidget(empty)
+        self.viewer_pool = QThreadPool(self)
+        self.viewer_pool.setMaxThreadCount(3)
         self.queue = Queue()
         self.stack.addWidget(self.queue)
         self.queue.imported.connect(self.import_paths)
         self.queue.reordered.connect(self.reorder)
         self.queue.itemSelectionChanged.connect(self.selection)
-        self.queue.itemDoubleClicked.connect(self.inspect)
+        self.queue.itemDoubleClicked.connect(
+            lambda item: self.watch(self.queue.row(item))
+        )
         self.info = label("")
+        self.info.hide()
         self.info.setWordWrap(True)
         self.info.setMaximumHeight(46)
         left.addWidget(self.info)
@@ -245,8 +262,6 @@ class Window(QWidget):
         self.timeline = label("")
         opt.addWidget(self.timeline)
         side.addWidget(self.time_options)
-        self.keep_time = label("保留原修改时间")
-        side.addWidget(self.keep_time)
         line = QWidget()
         line.setFixedHeight(1)
         line.setStyleSheet("background:#354047")
@@ -259,8 +274,6 @@ class Window(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(8)
         side.addWidget(self.name_options)
-        self.keep_name = label("保留原文件名")
-        side.addWidget(self.keep_name)
         self.prefix = QLineEdit("P")
         self.suffix = QLineEdit()
         self.suffix.setPlaceholderText("可选")
@@ -403,16 +416,12 @@ class Window(QWidget):
         self.up.setEnabled(bool(ids and ids[0] > 0))
         self.down.setEnabled(bool(ids and ids[-1] < len(self.files) - 1))
         self.remove.setEnabled(bool(ids))
-        self.count.setText(f"文件队列   {len(self.files)}")
-        self.info.setStyleSheet("")
-        self.info.setText(
-            (f"已选 {len(ids)} 项   ·   " if ids else "")
-            + (
-                "拖动排序    ·    Ctrl+Z 撤回排序    ·    空格试看    ·    双击详情"
-                if self.files
-                else "仅在本机处理    ·    添加文件夹时只读取第一层文件"
-            )
+        self.count.setText(
+            f"文件队列   {len(self.files)}"
+            if len(ids) < 2
+            else f"已选 {len(ids)} / {len(self.files)}"
         )
+        self.info.hide()
 
     def remember(self):
         self.orders.append((self.files.copy(), self.selected()))
@@ -424,7 +433,9 @@ class Window(QWidget):
         self.files, selected = self.orders.pop()
         self.refresh(selected)
         self.queue.pulse()
-        self.info.setText("已撤回上一步排序   ·   磁盘文件未变动")
+        self.info.setText("已撤回排序")
+        self.info.show()
+        QTimer.singleShot(1400, self.info.hide)
 
     def step(self, d):
         ids = self.selected()
@@ -447,6 +458,8 @@ class Window(QWidget):
         self.refresh(range(at, at + len(ids)))
 
     def delete(self):
+        if self.queue.drag_rows:
+            return
         self.orders.clear()
         for i in reversed(self.selected()):
             self.files.pop(i)
@@ -468,7 +481,7 @@ class Window(QWidget):
         self.refresh(selected)
         self.queue.pulse()
 
-    def watch(self):
+    def watch(self, index=None):
         if not self.files:
             return
         from viewer import Viewer
@@ -477,7 +490,9 @@ class Window(QWidget):
             self.refresh()
         viewer = Viewer(
             self.queue.changes,
-            max(0, self.queue.currentRow() if self.selected() else 0),
+            index
+            if type(index) is int
+            else max(0, self.queue.currentRow() if self.selected() else 0),
             self,
         )
         viewer.exec()
@@ -528,9 +543,7 @@ class Window(QWidget):
         naming = self.naming.isChecked()
         timing = self.timing.isChecked()
         self.time_options.setVisible(timing)
-        self.keep_time.setVisible(not timing)
         self.name_options.setVisible(naming)
-        self.keep_name.setVisible(not naming)
         for obj in (self.clear, self.view, self.play):
             obj.setEnabled(n > 0)
         for obj in (self.sort, self.reverse):
@@ -585,12 +598,9 @@ class Window(QWidget):
             self.timeline.setText(
                 f"首张 {stamp(changes[0])}   →   末张 {stamp(changes[-1])}"
             )
-        else:
-            self.timeline.setText(
-                "每张比上一张"
-                + ("早" if self.direction() < 0 else "晚")
-                + f" {self.interval.value()} 秒"
-            )
+        self.timeline.setVisible(n > 1 and timing and not error)
+        self.queue.rename = naming and not error and not applied
+        self.queue.retime = timing and not error and not applied
         self.queue.changes = changes
         q = self.queue
         q.blockSignals(True)
@@ -616,23 +626,11 @@ class Window(QWidget):
         if applied:
             self.run.setText("已应用排序")
         self.status.setStyleSheet(f"color:{'#ffae93' if error else muted}")
+        self.status.setVisible(bool(error))
         self.status.setToolTip(error)
         self.status.setText(
             error if len(error) < 72 else error[:18] + "…" + error[-48:]
         )
-        if not error:
-            order = (
-                "修改时间" + ("降序" if self.direction() < 0 else "升序")
-                if timing
-                else "文件名升序"
-            )
-            self.status.setText(
-                "看图软件中选择「"
-                + order
-                + "」"
-                + ("\n也可按文件名升序浏览" if naming and timing else "")
-            )
-
         if (
             applied
             and timing
@@ -642,20 +640,8 @@ class Window(QWidget):
             )
         ):
             self.status.setStyleSheet("color:#ffae93")
+            self.status.show()
             self.status.setText("磁盘未保留时间顺序，请增大时间间隔或按文件名查看")
-
-    def inspect(self, item):
-        c = self.queue.changes[self.queue.row(item)]
-        from datetime import datetime
-
-        def date(ns):
-            return datetime.fromtimestamp(ns / 1e9).strftime("%Y-%m-%d %H:%M:%S")
-
-        QMessageBox.information(
-            self,
-            "文件详情",
-            f"原文件   {c.source.path}\n新名称   {c.target.name}\n大小   {c.source.identity[2]:,} B\n修改时间   {date(c.source.modified)} → {date(c.modified)}",
-        )
 
     def warn(self, text):
         dialog = QMessageBox(QMessageBox.Warning, "请检查文件", "", parent=self)
@@ -705,7 +691,8 @@ class Window(QWidget):
         self.busy = True
         self.setEnabled(False)
         self.run.setText("处理中…")
-        self.worker = Writer(changes)
+        self.viewer_pool.clear()
+        self.worker = Writer(changes, (self.viewer_pool, self.queue.pool))
         self.worker.result.connect(self.done)
         self.undoing = undo
         self.worker.start()
@@ -734,6 +721,7 @@ class Window(QWidget):
         self.orders.clear()
         self.undo.setVisible(bool(self.history))
         self.refresh([], applied=not self.undoing)
+        self.info.show()
         self.info.setStyleSheet(f"color:{mint}")
         self.info.setText(
             ("已恢复 " if self.undoing else "已处理 ")

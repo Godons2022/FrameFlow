@@ -32,22 +32,18 @@ center = Qt.AlignCenter
 
 
 def mark(size):
-    pic = QPixmap(size, size)
-    pic.fill(Qt.transparent)
-    p = QPainter(pic)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.scale(size / 64, size / 64)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(mint))
-    p.drawRoundedRect(0, 0, 64, 64, 15, 15)
-    p.setPen(QPen(QColor(ink), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    for y, x in [(18, 46), (32, 38), (46, 30)]:
-        p.drawLine(17, y, x, y)
-    p.drawLine(46, 30, 46, 47)
-    p.drawLine(40, 41, 46, 47)
-    p.drawLine(52, 41, 46, 47)
-    p.end()
-    return pic
+    from pathlib import Path
+
+    from PySide6.QtSvg import QSvgRenderer
+
+    pix = QPixmap(size, size)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    QSvgRenderer(str(Path(__file__).parent / "assets" / "fileorder.svg")).render(
+        painter
+    )
+    painter.end()
+    return pix
 
 
 class Signals(QObject):
@@ -84,17 +80,36 @@ class Preview(QStyledItemDelegate):
         i = index.row()
         if i >= len(view.changes):
             return
-        c = view.changes[i]
+        # The drag projection collapses selected rows without mutating the queue.
+        number = i
+        if view.drag_rows:
+            if i >= len(view.remaining):
+                return
+            c = view.changes[view.remaining[i]]
+            if view.slot is not None:
+                if i >= view.slot:
+                    number += len(view.drag_rows)
+                planned = view.changes[number]
+                name = planned.target.name
+                ext = planned.source.path.suffix
+                if ext:
+                    name = name[: -len(ext)]
+                from engine import Change
+
+                c = Change(
+                    c.source,
+                    c.source.path.with_name(name + c.source.path.suffix)
+                    if view.rename
+                    else c.source.path,
+                    planned.modified if view.retime else c.source.modified,
+                )
+        else:
+            c = view.changes[i]
         r = opt.rect.adjusted(3, 3, -3, -3)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         if view.drag_rows and view.slot is not None:
-            t = view.lift.currentValue()
-            if i in view.drag_rows:
-                p.setOpacity(0.33)
-                inset = round((r.height() * 0.21) * t)
-                r.adjust(0, inset, 0, -inset)
-            gap = round(8 * view.gap.currentValue())
+            gap = round(11 * view.gap.currentValue())
             if i == view.slot:
                 r.adjust(gap if view.grid else 0, 0 if view.grid else gap, 0, 0)
             if i == view.slot - 1:
@@ -102,8 +117,8 @@ class Preview(QStyledItemDelegate):
         p.setClipRect(r)
         p.translate(r.topLeft())
         w, h = r.width(), r.height()
-        selected = opt.state & QStyle.State_Selected
-        hover = opt.state & QStyle.State_MouseOver
+        selected = not view.drag_rows and opt.state & QStyle.State_Selected
+        hover = not view.drag_rows and opt.state & QStyle.State_MouseOver
         p.setBrush(QColor("#203C36" if selected else "#293137" if hover else "#1D2328"))
         p.setPen(QColor(mint) if selected else Qt.NoPen)
         p.drawRoundedRect(1, 1, w - 2, h - 2, 9, 9)
@@ -173,13 +188,13 @@ class Preview(QStyledItemDelegate):
             p.setBrush(QColor("#DF121619"))
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(10, h - 68, 35, 20, 5, 5)
-            label(10, h - 68, 35, 20, str(i + 1), white, True, center, 12)
+            label(10, h - 68, 35, 20, str(number + 1), white, True, center, 12)
             label(50, h - 68, w - 62, 20, c.source.path.name, muted, size=12)
             label(12, h - 48, w - 24, 22, c.target.name, mint, True)
             label(12, h - 25, w - 24, 19, stamp, muted, size=11)
         else:
             a = (w - 290) // 2
-            label(0, 0, 48, h, f"{i + 1:02}", muted, False, center, 12)
+            label(0, 0, 48, h, f"{number + 1:02}", muted, False, center, 12)
             label(126, 0, a, h, c.source.path.name)
             label(126 + a, 0, 32, h, "→", muted, False, center, 17)
             label(162 + a, 0, a, h, c.target.name, mint, True)
@@ -202,6 +217,7 @@ class Queue(QListWidget):
         self.lift = tween(self, 150, lambda _: self.viewport().update())
         self.gap = tween(self, 105, lambda _: self.viewport().update())
         self.flash = tween(self, 370, lambda _: self.viewport().update())
+        self.rename = self.retime = True
         self.grid = False
         self.zoom = 178
         self.changes = []
@@ -259,6 +275,10 @@ class Queue(QListWidget):
             self.cache[file] = QPixmap.fromImage(image) if not image.isNull() else None
             self.viewport().update()
 
+    def mouseDoubleClickEvent(self, event):
+        self.anchor = None
+        super().mouseDoubleClickEvent(event)
+
     def wheelEvent(self, e):
         if self.grid and e.modifiers() & Qt.ControlModifier:
             self.zoom = max(
@@ -313,6 +333,8 @@ class Queue(QListWidget):
         self.drag_rows = sorted(i.row() for i in self.selectedIndexes())
         if not self.drag_rows:
             return
+        picked = set(self.drag_rows)
+        self.remaining = [i for i in range(self.count()) if i not in picked]
         self.viewport().setCursor(Qt.ClosedHandCursor)
         self.lift.start()
         self.scroll.start()
@@ -345,6 +367,8 @@ class Queue(QListWidget):
                 self.slot = idx.row() + int(
                     x > center.x() if self.grid else y > center.y()
                 )
+        if self.slot is not None:
+            self.slot = min(self.slot, len(self.remaining))
         if previous != self.slot:
             self.gap.stop()
             self.gap.start()
@@ -374,7 +398,10 @@ class Queue(QListWidget):
         self.viewport().unsetCursor()
         self.setState(QListWidget.NoState)
         if commit and dest is not None:
-            self.reordered.emit(rows, dest)
+            self.reordered.emit(
+                rows,
+                self.remaining[dest] if dest < len(self.remaining) else self.count(),
+            )
             self.pulse()
         self.viewport().update()
 
@@ -405,7 +432,7 @@ class Queue(QListWidget):
             return
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.Antialiasing)
-        last = self.slot == self.count()
+        last = self.slot == len(self.remaining) and bool(self.remaining)
         rect = self.visualItemRect(self.item(self.slot - int(last)))
         if (
             self.grid
@@ -420,14 +447,14 @@ class Queue(QListWidget):
         if self.grid:
             x = rect.right() - 2 if last else rect.left() + 2
             p.drawLine(x, rect.top() + 5, x, rect.bottom() - 5)
-            line_y = self.pointer.y()
+
         else:
             line_y = rect.bottom() - 2 if last else rect.top() + 2
             p.drawLine(7, line_y, rect.right() - 7, line_y)
             p.setBrush(QColor(mint))
             p.drawEllipse(QPoint(7, line_y), 3, 3)
             p.drawEllipse(QPoint(rect.right() - 7, line_y), 3, 3)
-        pos = self.slot - sum(i < self.slot for i in self.drag_rows) + 1
+        pos = self.slot + 1
         total = len(self.drag_rows)
         file = self.changes[self.drag_rows[0]].source
         title = file.path.name if total == 1 else f"已选 {total} 项"
@@ -435,7 +462,11 @@ class Queue(QListWidget):
         w = round(256 + 100 * (1 - t))
         h = round(36 + 30 * (1 - t))
         x = max(5, min(self.pointer.x() - 42, self.viewport().width() - w - 6))
-        y = line_y - h - 10 if line_y > h + 14 else line_y + 10
+        y = (
+            self.pointer.y() - h - 12
+            if self.pointer.y() > h + 16
+            else self.pointer.y() + 12
+        )
         y = max(3, min(y, self.viewport().height() - h - 3))
         p.translate(x, y)
         p.setPen(Qt.NoPen)
