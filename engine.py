@@ -37,7 +37,7 @@ def plan(
     width=2,
     suffix="",
     direction=-1,
-    interval=2,
+    interval=1,
     rename=True,
 ):
     now = time.time_ns() // 10**9

@@ -1,6 +1,16 @@
 from datetime import datetime
 
-from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtCore import (
+    QObject,
+    QPoint,
+    QRect,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -10,7 +20,9 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QListWidget, QStyle, QStyledItemDelegate
+from PySide6.QtWidgets import QApplication, QListWidget, QStyle, QStyledItemDelegate
+
+from motion import QVariantAnimation, tween
 
 mint = "#79EDBE"
 ink = "#121619"
@@ -43,9 +55,10 @@ class Signals(QObject):
 
 
 class Thumbnail(QRunnable):
-    def __init__(self, file):
+    def __init__(self, file, bounds=None):
         super().__init__()
         self.file = file
+        self.bounds = bounds or QSize(440, 320)
         self.signals = Signals()
 
     def run(self):
@@ -53,7 +66,12 @@ class Thumbnail(QRunnable):
         reader.setAutoTransform(True)
         size = reader.size()
         if size.isValid():
-            reader.setScaledSize(size.scaled(440, 320, Qt.KeepAspectRatio))
+            reader.setScaledSize(
+                size.scaled(self.bounds, Qt.KeepAspectRatio)
+                if size.width() > self.bounds.width()
+                or size.height() > self.bounds.height()
+                else size
+            )
         self.signals.ready.emit(self.file, reader.read())
 
 
@@ -70,6 +88,17 @@ class Preview(QStyledItemDelegate):
         r = opt.rect.adjusted(3, 3, -3, -3)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
+        if view.drag_rows and view.slot is not None:
+            t = view.lift.currentValue()
+            if i in view.drag_rows:
+                p.setOpacity(0.33)
+                inset = round((r.height() * 0.21) * t)
+                r.adjust(0, inset, 0, -inset)
+            gap = round(8 * view.gap.currentValue())
+            if i == view.slot:
+                r.adjust(gap if view.grid else 0, 0 if view.grid else gap, 0, 0)
+            if i == view.slot - 1:
+                r.adjust(0, 0, -gap if view.grid else 0, 0 if view.grid else -gap)
         p.setClipRect(r)
         p.translate(r.topLeft())
         w, h = r.width(), r.height()
@@ -78,6 +107,13 @@ class Preview(QStyledItemDelegate):
         p.setBrush(QColor("#203C36" if selected else "#293137" if hover else "#1D2328"))
         p.setPen(QColor(mint) if selected else Qt.NoPen)
         p.drawRoundedRect(1, 1, w - 2, h - 2, 9, 9)
+
+        if view.flash.state() == QVariantAnimation.Running and selected:
+            p.setPen(Qt.NoPen)
+            p.setBrush(
+                QColor(121, 237, 190, round(100 * (1 - view.flash.currentValue())))
+            )
+            p.drawRoundedRect(1, 1, w - 2, h - 2, 9, 9)
 
         def label(
             x,
@@ -157,6 +193,15 @@ class Queue(QListWidget):
 
     def __init__(self):
         super().__init__()
+        self.anchor = None
+        self.slot = None
+        self.drag_rows = []
+        self.scroll = QTimer(self)
+        self.scroll.setInterval(16)
+        self.scroll.timeout.connect(self.edge_scroll)
+        self.lift = tween(self, 150, lambda _: self.viewport().update())
+        self.gap = tween(self, 105, lambda _: self.viewport().update())
+        self.flash = tween(self, 370, lambda _: self.viewport().update())
         self.grid = False
         self.zoom = 178
         self.changes = []
@@ -169,7 +214,7 @@ class Queue(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setItemDelegate(Preview(self))
         self.setUniformItemSizes(True)
-        self.setDragDropMode(QListWidget.DragDrop)
+        self.setDragDropMode(QListWidget.DropOnly)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setDropIndicatorShown(True)
         self.setResizeMode(QListWidget.Adjust)
@@ -242,15 +287,176 @@ class Queue(QListWidget):
                 [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
             )
             e.acceptProposedAction()
-        elif e.source() == self:
-            pos = e.position().toPoint()
-            idx = self.indexAt(pos)
-            dest = self.count()
-            if idx.isValid():
-                point = self.visualRect(idx).center()
-                dest = idx.row() + int(
-                    pos.x() > point.x() if self.grid else pos.y() > point.y()
+
+    def pulse(self):
+        self.flash.stop()
+        self.flash.start()
+
+    def mousePressEvent(self, e):
+        super().mousePressEvent(e)
+        if e.button() == Qt.LeftButton and self.indexAt(e.pos()).isValid():
+            self.anchor = e.pos()
+
+    def mouseMoveEvent(self, e):
+        if self.anchor is not None and e.buttons() & Qt.LeftButton:
+            if not self.drag_rows:
+                if (
+                    e.pos() - self.anchor
+                ).manhattanLength() < QApplication.startDragDistance():
+                    return
+                self.begin_drag()
+            self.track(e.pos())
+        else:
+            super().mouseMoveEvent(e)
+
+    def begin_drag(self):
+        self.drag_rows = sorted(i.row() for i in self.selectedIndexes())
+        if not self.drag_rows:
+            return
+        self.viewport().setCursor(Qt.ClosedHandCursor)
+        self.lift.start()
+        self.scroll.start()
+
+    def track(self, pos):
+        if not self.drag_rows:
+            return
+        previous = self.slot
+        self.pointer = pos
+        area = self.viewport().rect()
+        if not area.adjusted(-20, -22, 20, 22).contains(pos):
+            self.slot = None
+        else:
+            # Hit-test against stable cell centers, independent of the animated gap.
+            x = max(0, min(pos.x(), area.width() - 2))
+            y = max(0, min(pos.y(), area.height() - 2))
+            idx = self.indexAt(QPoint(x, y))
+            if not idx.isValid() and self.grid:
+                idx = self.indexAt(QPoint(2, y))
+                if idx.isValid():
+                    self.slot = min(
+                        self.count(), idx.row() + area.width() // self.cell().width()
+                    )
+                else:
+                    self.slot = self.count()
+            elif not idx.isValid():
+                self.slot = self.count()
+            else:
+                center = self.visualRect(idx).center()
+                self.slot = idx.row() + int(
+                    x > center.x() if self.grid else y > center.y()
                 )
-            rows = sorted(j.row() for j in self.selectedIndexes())
-            e.ignore()
+        if previous != self.slot:
+            self.gap.stop()
+            self.gap.start()
+        self.viewport().update()
+
+    def edge_scroll(self):
+        if self.slot is None:
+            return
+        y = self.pointer.y()
+        h = self.viewport().height()
+        speed = min(0, y - 42) + max(0, y - h + 42)
+        if speed:
+            bar = self.verticalScrollBar()
+            bar.setValue(bar.value() + int(speed * 0.38))
+            self.track(self.pointer)
+
+    def finish_drag(self, commit):
+        self.anchor = None
+        if not self.drag_rows:
+            return
+        rows, dest = self.drag_rows, self.slot
+        self.lift.stop()
+        self.gap.stop()
+        self.scroll.stop()
+        self.drag_rows = []
+        self.slot = None
+        self.viewport().unsetCursor()
+        self.setState(QListWidget.NoState)
+        if commit and dest is not None:
             self.reordered.emit(rows, dest)
+            self.pulse()
+        self.viewport().update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag_rows:
+            self.track(e.pos())
+            self.finish_drag(e.button() == Qt.LeftButton)
+            e.accept()
+        else:
+            self.anchor = None
+            super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        if self.drag_rows:
+            if e.key() == Qt.Key_Escape:
+                self.finish_drag(False)
+            e.accept()
+        else:
+            super().keyPressEvent(e)
+
+    def focusOutEvent(self, e):
+        self.finish_drag(False)
+        super().focusOutEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self.drag_rows or self.slot is None:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        last = self.slot == self.count()
+        rect = self.visualItemRect(self.item(self.slot - int(last)))
+        if (
+            self.grid
+            and not last
+            and self.slot
+            and rect.left() < 5
+            and self.pointer.x() > self.viewport().width() // 2
+        ):
+            rect = self.visualItemRect(self.item(self.slot - 1))
+            last = True
+        p.setPen(QPen(QColor(mint), 3, Qt.SolidLine, Qt.RoundCap))
+        if self.grid:
+            x = rect.right() - 2 if last else rect.left() + 2
+            p.drawLine(x, rect.top() + 5, x, rect.bottom() - 5)
+            line_y = self.pointer.y()
+        else:
+            line_y = rect.bottom() - 2 if last else rect.top() + 2
+            p.drawLine(7, line_y, rect.right() - 7, line_y)
+            p.setBrush(QColor(mint))
+            p.drawEllipse(QPoint(7, line_y), 3, 3)
+            p.drawEllipse(QPoint(rect.right() - 7, line_y), 3, 3)
+        pos = self.slot - sum(i < self.slot for i in self.drag_rows) + 1
+        total = len(self.drag_rows)
+        file = self.changes[self.drag_rows[0]].source
+        title = file.path.name if total == 1 else f"已选 {total} 项"
+        t = self.lift.currentValue()
+        w = round(256 + 100 * (1 - t))
+        h = round(36 + 30 * (1 - t))
+        x = max(5, min(self.pointer.x() - 42, self.viewport().width() - w - 6))
+        y = line_y - h - 10 if line_y > h + 14 else line_y + 10
+        y = max(3, min(y, self.viewport().height() - h - 3))
+        p.translate(x, y)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#70000000"))
+        p.drawRoundedRect(0, 4, w, h, 9, 9)
+        p.setBrush(QColor(mint))
+        p.drawRoundedRect(0, 0, w, h, 9, 9)
+        pix = self.thumbnail(file)
+        if pix and not pix.isNull():
+            p.drawPixmap(
+                5,
+                5,
+                pix.scaled(h - 10, h - 10, Qt.KeepAspectRatio, Qt.SmoothTransformation),
+            )
+        p.setPen(QColor(ink))
+        p.drawText(
+            QRect(h + 3, 0, w - h - 102, h),
+            Qt.AlignVCenter,
+            p.fontMetrics().elidedText(title, Qt.ElideMiddle, w - h - 102),
+        )
+        p.drawText(
+            QRect(w - 96, 0, 84, h), Qt.AlignVCenter | Qt.AlignRight, f"→ 第 {pos} 位"
+        )
+        p.end()

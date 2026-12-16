@@ -17,7 +17,7 @@ def test_swap_and_undo(tmp_path):
     batch = files(tmp_path, "P02.jpg", "P01.jpg")
     undo = apply(plan(batch))
     assert (tmp_path / "P01.jpg").read_text() == "P02.jpg"
-    assert undo[0].source.modified - undo[1].source.modified == 2_000_000_000
+    assert undo[0].source.modified - undo[1].source.modified == 1_000_000_000
     apply(undo)
     assert [File.read(f.path) for f in batch] == batch
 
