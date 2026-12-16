@@ -1,0 +1,11 @@
+FileOrder uses unmodified, dynamically loaded PySide6 Essentials, Shiboken6
+and Qt 6.12.1 libraries (The Qt Company Ltd. and contributors), under
+LGPLv3. See the accompanying license texts. You can replace these shared
+libraries in _internal with compatible builds. Reverse engineering for
+debugging modifications to these libraries is permitted.
+Sources: https://download.qt.io/archive/qt/6.12/6.12.1/
+https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1
+Third-party notices: https://doc.qt.io/qt-6/licenses-used-in-qt.html
+Python 3.12 is distributed under the PSF license (see _internal/base_library.zip
+and the accompanying Python license). PyInstaller bootloader is distributed
+under its GPL exception: https://pyinstaller.org/en/stable/license.html

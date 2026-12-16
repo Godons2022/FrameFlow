@@ -1,0 +1,60 @@
+# FileOrder · 文件排序
+
+Drag files into order, preview their new names and give each file a distinct modification time. A portable Windows utility with a Chinese interface.
+
+**[下载 Windows x64 便携版](https://github.com/Godons2022/FileOrder/releases/latest/download/FileOrder-Windows-x64.zip)** · [版本说明](https://github.com/Godons2022/FileOrder/releases)
+
+把照片、插画或文档排成想要的顺序。FileOrder 可以同时更新文件名和修改时间，也可以只改其中一项。所有操作都在本地完成。
+
+![网格预览](grid.png)
+
+## 第一次使用
+
+1. 完整解压 ZIP，保留旁边的 `_internal` 文件夹，双击 FileOrder.exe。无需安装 Python。
+2. 拖入文件或文件夹。文件夹只导入第一层，跳过隐藏项、系统项和点开头的文件。重复路径自动去重。
+3. 拖动调整顺序，或按文件名自然排序、按修改时间排序、反转队列。双击可查看完整路径和前后时间。
+4. 调整前后缀、起始编号、最少位数和时间间隔。右下角操作会应用到**整个队列**，选中项只用于移动和移出。
+5. 核对预览并确认。文件留在各自原目录，编号跨目录连续。关闭窗口前可以撤销最近一次成功的操作。
+
+![列表预览](list.png)
+
+| 想要的效果 | 设置 |
+| --- | --- |
+| 在按修改时间倒序的设备上展示 | 首项最新，默认每项相隔 2 秒 |
+| 第一项最早，末项最新 | 首项最早 |
+| 只改文件名 | 保留原修改时间 |
+| 只调整时间 | 取消勾选按顺序重命名 |
+
+最新一项使用生成预览时的本机时间，其余向过去排列。程序不会修改 EXIF 拍摄时间或文件内容。部分相册按拍摄日期或导入时间显示，传输工具也可能重写时间，建议先用几份副本在目标设备上验证。
+
+### 快捷操作
+
+- Ctrl + O 添加文件，Ctrl / Shift 多选
+- Alt + ↑ / ↓ 移动选中项，Del 从队列移出（不删除磁盘文件）
+- 网格下 Ctrl + 滚轮调整预览大小
+
+### 安全边界
+
+执行前检查文件身份、大小、修改时间和目标占用。支持同目录互换名称，遇到外部同名文件会阻止操作。跳过符号链接与多硬链接文件。写入失败时按反向顺序尝试恢复，若恢复受阻会显示错误和路径。撤销同样检查冲突。
+
+撤销记录仅保存在内存中。强制终止、断电或其他程序同时移动文件可能留下临时文件，无法保证自动恢复。请保留重要资料备份，操作时暂停其他批量整理程序。便携版未进行代码签名。
+
+## 开发
+
+Windows x64，Python 3.12。在仓库目录打开 PowerShell。
+
+~~~powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt pytest pyinstaller==6.22.3 ruff
+python main.py
+python -m pytest -q
+ruff check .
+.\build.ps1
+~~~
+
+- engine.py 生成计划、执行两阶段重命名、回滚和撤销
+- preview.py 绘制队列、异步加载缩略图并处理拖放
+- main.py 管理界面、规则和后台写入
+
+源自 Pixorder。FileOrder 项目代码采用 [MIT](LICENSE) 许可。Qt、PySide6 等组件参见 [第三方声明](licenses/NOTICE.txt)。
