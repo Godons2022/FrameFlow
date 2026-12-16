@@ -27,7 +27,7 @@ def control(text, slot, tip=""):
 
 
 class Canvas(QWidget):
-    scroll = Signal(int, int, bool, bool)
+    scroll = Signal(int, int, bool)
     activated = Signal(int)
     maximize = Signal()
     transformed = Signal(int)
@@ -43,6 +43,7 @@ class Canvas(QWidget):
         self.focus = QPointF(0.5, 0.5)
         self.anchor = None
         self.delta = 0
+        self.wheel_modifiers = Qt.NoModifier
         self.setMouseTracking(True)
 
     def fit(self):
@@ -123,22 +124,24 @@ class Canvas(QWidget):
         p.end()
 
     def wheelEvent(self, e):
-        self.delta += e.angleDelta().y()
+        e.accept()
+        modifiers = e.modifiers() & (Qt.ControlModifier | Qt.AltModifier)
+        if modifiers != self.wheel_modifiers:
+            # Don't carry partial high-resolution wheel ticks between actions.
+            self.delta = 0
+            self.wheel_modifiers = modifiers
+        alt = bool(modifiers & Qt.AltModifier)
+        angle = e.angleDelta()
+        self.delta += angle.y() or (angle.x() if alt else 0)
         steps = int(self.delta / 120)
         if not steps:
             return
         self.delta -= steps * 120
-        if e.modifiers() & Qt.ControlModifier:
+        if modifiers & Qt.ControlModifier:
             if self.image is not None and not self.image.isNull():
                 self.magnify(1.25**steps, e.position())
         else:
-            self.scroll.emit(
-                self.side,
-                -steps,
-                bool(e.modifiers() & Qt.ShiftModifier),
-                bool(e.modifiers() & Qt.AltModifier),
-            )
-        e.accept()
+            self.scroll.emit(self.side, -steps, alt)
 
     def mousePressEvent(self, e):
         self.activated.emit(self.side)
@@ -401,17 +404,9 @@ class Viewer(QDialog):
         steps = max(-(base // self.stride), min(max(0, (end - base) // self.stride), d))
         return steps * self.stride
 
-    def navigate(self, side, d, independent=False, temporary=False):
-        if temporary and self.mode:
-            self.positions[side] = max(0, min(self.total - 1, self.positions[side] + d))
-            self.active = side
-            self.render()
-            return
-        if self.mode == 3 or (independent and self.mode):
-            if self.mode != 3:
-                self.mode = 3
-                self.group.button(3).setChecked(True)
-            self.positions[1 - side] = min(self.total - 1, self.positions[1 - side])
+    def navigate(self, side, d, temporary=False):
+        # Only set_mode changes the selected layout. Alt applies to this event alone.
+        if self.mode == 3 or (temporary and self.mode):
             self.positions[side] = max(0, min(self.total - 1, self.positions[side] + d))
             self.active = side
         else:

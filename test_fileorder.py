@@ -155,3 +155,59 @@ def test_late_collision(tmp_path, monkeypatch):
         apply(plan(batch))
     assert (tmp_path / "P01").read_text() == "newcomer"
     assert File.read(batch[0].path) == batch[0]
+
+
+@pytest.mark.parametrize(
+    ("mode", "continuous", "stride"), [(1, False, 2), (2, False, 4), (2, True, 2)]
+)
+def test_alt_wheel_is_temporary(tmp_path, mode, continuous, stride):
+    from PySide6.QtCore import QPoint, QPointF, QSettings, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    from main import QApplication, Window, application
+    from viewer import Viewer
+
+    app = QApplication.instance() or application()
+    window = Window()
+    window.prefs = QSettings(str(tmp_path / "test.ini"), QSettings.IniFormat)
+    window.prefs.setValue("continuous", continuous)
+    viewer = Viewer(plan(files(tmp_path, *[f"{i}.txt" for i in range(16)])), 0, window)
+    viewer.set_mode(mode)
+
+    def wheel(side, mod=Qt.NoModifier, x=0, y=-120):
+        event = QWheelEvent(
+            QPointF(40, 40),
+            QPointF(40, 40),
+            QPoint(),
+            QPoint(x, y),
+            Qt.NoButton,
+            mod,
+            Qt.NoScrollPhase,
+            False,
+        )
+        app.sendEvent(viewer.images[side], event)
+        assert viewer.mode == viewer.group.checkedId() == mode
+        assert viewer.continuous == continuous
+
+    try:
+        start = viewer.positions.copy()
+        wheel(1, Qt.AltModifier)
+        assert viewer.positions == [start[0], start[1] + 1]
+        wheel(0)
+        assert viewer.positions == [stride, start[1] + 1 + stride]
+        wheel(0, Qt.AltModifier, x=-120, y=0)
+        assert viewer.positions == [stride + 1, start[1] + 1 + stride]
+        wheel(1, Qt.ShiftModifier, y=120)
+        assert viewer.positions == [1, start[1] + 1]
+        wheel(0, Qt.AltModifier, y=120)
+        wheel(1, Qt.AltModifier, y=120)
+        assert viewer.positions == start
+        wheel(0, Qt.AltModifier, y=-60)
+        wheel(0, y=-60)
+        assert viewer.positions == start
+        wheel(0, y=-60)
+        assert viewer.positions == [stride, start[1] + stride]
+    finally:
+        viewer.close()
+        window.viewer_pool.waitForDone()
+        window.close()

@@ -53,7 +53,7 @@ Arrange photos, compare pairs with linked zoom and save the sequence through fil
 
 - Ctrl + R 反转，队列内 Ctrl + Z 撤回排列（最多 30 步，增减文件或写入后清空）
 - 队列中按空格打开看图。看图中空格翻下一页，Shift + 空格翻上一页，Esc 返回
-- 双图模式中 Alt + 滚轮只翻动指针下的图片，松开后按原模式继续翻页
+- 在「两张一组」和「隔张一组」中，Alt + 滚轮只翻动指针下的图片。松开 Alt 后，两侧从当前位置按原步长继续翻页。只有点击「独立翻页」才会切换到独立模式。
 
 - Ctrl + O 添加文件，Ctrl / Shift 多选
 - Alt + ↑ / ↓ 移动选中项，Del 从队列移出（不删除磁盘文件）
